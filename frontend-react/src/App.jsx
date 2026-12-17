@@ -19,7 +19,7 @@ import { Canvas } from "@react-three/fiber";
 import { Float, OrbitControls, Sphere, MeshDistortMaterial, Stars } from "@react-three/drei";
 import "./App.css";
 
-const API = "http://127.0.0.1:8000";
+const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 async function api(path, options = {}, token = "") {
   const headers = { ...(options.headers || {}) };
@@ -735,4 +735,5 @@ export default function App() {
     </div>
   );
 }
+
 
