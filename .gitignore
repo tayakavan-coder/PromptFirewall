@@ -22,3 +22,6 @@ logs/
 # Editor and OS
 .vscode/
 .DS_Store
+.vercel
+
+*.backup

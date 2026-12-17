@@ -1,4 +1,4 @@
-
+﻿
 import json
 import re
 import secrets
@@ -57,6 +57,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=["https://prompt-firewall-ten.vercel.app"],
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
@@ -585,3 +586,4 @@ def admin_audit_logs(admin=Depends(require_admin)):
     return {
         "items": get_audit_logs(),
     }
+

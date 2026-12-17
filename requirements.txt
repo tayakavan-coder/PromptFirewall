@@ -1,6 +1,15 @@
-pwdlib[argon2]
-python-jose[cryptography]
+﻿fastapi
+uvicorn[standard]
+pydantic
 python-multipart
 python-dotenv
 email-validator
 psycopg[binary]
+pwdlib[argon2]
+python-jose[cryptography]
+PyMuPDF
+pytesseract
+Pillow
+pandas
+joblib
+scikit-learn
