@@ -1,0 +1,24 @@
+﻿# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# React
+frontend-react/node_modules/
+frontend-react/dist/
+
+# Local database and logs
+*.db
+*.sqlite
+*.sqlite3
+logs/
+
+# Editor and OS
+.vscode/
+.DS_Store
