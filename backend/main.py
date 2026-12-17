@@ -58,7 +58,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://prompt-firewall-ten.vercel.app"],
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_origin_regex=r"https://prompt-firewall-[a-z0-9-]+-tayakavan-coders-projects\.vercel\.app|https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -586,4 +586,5 @@ def admin_audit_logs(admin=Depends(require_admin)):
     return {
         "items": get_audit_logs(),
     }
+
 
