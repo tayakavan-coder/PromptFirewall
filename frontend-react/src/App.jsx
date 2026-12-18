@@ -153,6 +153,13 @@ export default function App() {
   const [page, setPage] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authMode, setAuthMode] = useState("login");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
   const [error, setError] = useState("");
   const [stats, setStats] = useState({ total: 0, allowed: 0, reviewed: 0, blocked: 0 });
   const [history, setHistory] = useState([]);
@@ -204,28 +211,87 @@ export default function App() {
   };
 
   const startSession = async () => {
-    setLoading(true);
-    setError("");
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
     try {
-      let activeToken = token;
-      if (!activeToken) {
-        const session = await api("/guest-session", { method: "POST" });
-        activeToken = session.access_token || session.token;
-        if (!activeToken) throw new Error("Guest session token was not returned.");
-        localStorage.setItem("pf_token", activeToken);
-        setToken(activeToken);
-      }
+      const session = await api("/guest-session", { method: "POST" });
+      const activeToken = session.access_token || session.token;
+      if (!activeToken) throw new Error("Guest session token was not returned.");
+      localStorage.setItem("pf_token", activeToken);
+      setToken(activeToken);
       await loadDashboard(activeToken);
     } catch (e) {
-      setError(e.message || "Unable to connect to PromptFirewall API.");
+      setAuthError(e.message || "Unable to start guest session.");
     } finally {
+      setAuthBusy(false);
+      setLoading(false);
+    }
+  };
+
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+
+    try {
+      if (authMode === "register") {
+        await api("/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name: authName.trim(),
+            email: authEmail.trim(),
+            password: authPassword
+          })
+        });
+      }
+
+      const result = await api("/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: authEmail.trim(),
+          password: authPassword
+        })
+      });
+
+      const activeToken = result.access_token;
+      if (!activeToken) throw new Error("Login token was not returned.");
+
+      localStorage.setItem("pf_token", activeToken);
+      setToken(activeToken);
+      setUser(result.user || null);
+      await loadDashboard(activeToken);
+      setAuthPassword("");
+    } catch (e) {
+      setAuthError(e.message || "Authentication failed. Please try again.");
+    } finally {
+      setAuthBusy(false);
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    startSession();
-    // Initial session only.
+    const initialize = async () => {
+      if (!token) {
+        setLoading(false);
+        return;
+      }
+
+      try {
+        await api("/me", {}, token);
+        await loadDashboard(token);
+      } catch {
+        localStorage.removeItem("pf_token");
+        setToken("");
+        setUser(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initialize();
+    // Validate an existing session only once on startup.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -347,8 +413,13 @@ export default function App() {
     setUser(null);
     setHistory([]);
     setStats({ total: 0, allowed: 0, reviewed: 0, blocked: 0 });
-    setLoading(true);
-    startSession();
+    setScanResult(null);
+    setPrompt("");
+    setAuthMode("login");
+    setAuthPassword("");
+    setAuthError("");
+    setAuthMessage("");
+    setLoading(false);
   };
 
   if (loading) {
@@ -363,15 +434,87 @@ export default function App() {
     );
   }
 
-  if (error && !token) {
+  if (!token) {
     return (
-      <div className="connection-screen">
-        <div className="connection-card">
-          <div className="connection-icon"><ShieldAlert size={34} /></div>
-          <h1>Connection interrupted</h1>
-          <p>{error}</p>
-          <button className="primary-btn" onClick={startSession}><RefreshCw size={16} /> Retry connection</button>
-        </div>
+      <div className="auth-screen">
+        <div className="auth-glow auth-glow-one" />
+        <div className="auth-glow auth-glow-two" />
+        <motion.div
+          className="auth-card"
+          initial={{ opacity: 0, y: 22, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.45 }}
+        >
+          <div className="auth-brand">
+            <div className="auth-brand-icon"><Shield size={27} /></div>
+            <div>
+              <strong>PROMPT<span>FIREWALL</span></strong>
+              <small>AI SECURITY PLATFORM</small>
+            </div>
+          </div>
+
+          <div className="auth-heading">
+            <span className="auth-eyebrow"><span /> SECURE ACCESS PORTAL</span>
+            <h1>{authMode === "login" ? "Welcome back" : "Create your account"}</h1>
+            <p>{authMode === "login"
+              ? "Sign in to access your AI security workspace."
+              : "Create an account to protect and monitor your AI environment."}</p>
+          </div>
+
+          <div className="auth-tabs">
+            <button type="button" className={authMode === "login" ? "active" : ""}
+              onClick={() => { setAuthMode("login"); setAuthError(""); setAuthMessage(""); }}>
+              Sign in
+            </button>
+            <button type="button" className={authMode === "register" ? "active" : ""}
+              onClick={() => { setAuthMode("register"); setAuthError(""); setAuthMessage(""); }}>
+              Create account
+            </button>
+          </div>
+
+          <form className="auth-form" onSubmit={handleAuthSubmit}>
+            {authMode === "register" && (
+              <label>
+                <span>FULL NAME</span>
+                <input value={authName} onChange={e => setAuthName(e.target.value)}
+                  placeholder="Enter your name" autoComplete="name" minLength={2} maxLength={80} required />
+              </label>
+            )}
+            <label>
+              <span>EMAIL ADDRESS</span>
+              <input type="email" value={authEmail}
+                onChange={e => setAuthEmail(e.target.value)}
+                placeholder="you@example.com" autoComplete="email" required />
+            </label>
+            <label>
+              <span>PASSWORD</span>
+              <input type="password" value={authPassword}
+                onChange={e => setAuthPassword(e.target.value)}
+                placeholder={authMode === "register" ? "At least 10 characters" : "Enter your password"}
+                autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                minLength={authMode === "register" ? 10 : 1} maxLength={128} required />
+            </label>
+
+            {authMode === "register" && (
+              <p className="auth-hint">Use at least 10 characters, including uppercase, lowercase and a number.</p>
+            )}
+
+            {authError && <div className="auth-alert"><ShieldAlert size={16} /> {authError}</div>}
+            {authMessage && <div className="auth-success"><CheckCircle2 size={16} /> {authMessage}</div>}
+
+            <button className="auth-submit" type="submit" disabled={authBusy}>
+              {authBusy ? <><RefreshCw size={17} className="spin" /> Please wait...</> :
+                <>{authMode === "login" ? "Sign in securely" : "Create account"} <ArrowUpRight size={17} /></>}
+            </button>
+          </form>
+
+          <div className="auth-separator"><span /> OR <span /></div>
+          <button className="auth-guest" type="button" onClick={startSession} disabled={authBusy}>
+            <Users size={17} /> Continue as Guest
+          </button>
+          <p className="auth-footer"><LockKeyhole size={13} /> Protected access ? PromptFirewall AI Security</p>
+        </motion.div>
+        <div className="auth-version">PROMPTFIREWALL ? VERSION 3.2</div>
       </div>
     );
   }
