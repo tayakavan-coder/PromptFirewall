@@ -502,16 +502,27 @@ async def scan_file(
 
 @app.get("/history")
 def history(current_user=Depends(get_current_user)):
+    rows = get_scan_history(
+        limit=100,
+        user_id=current_user["id"],
+    )
 
-    return {
-        "items": get_scan_history(
-            limit=100,
-            user_id=current_user["id"],
-        )
-    }
+    items = []
+    for row in rows:
+        item = dict(row)
+        try:
+            threats = json.loads(item.get("threat_types") or "[]")
+            item["threat_count"] = (
+                len(threats) if isinstance(threats, list) else 0
+            )
+        except (TypeError, ValueError):
+            item["threat_count"] = 0
+
+        items.append(item)
+
+    return {"items": items}
 
 
-# ---------------------------------------------------------
 # USER DASHBOARD STATISTICS
 # ---------------------------------------------------------
 
