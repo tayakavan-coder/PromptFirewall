@@ -1,5 +1,10 @@
 ﻿
 import json
+import os
+import hashlib
+import smtplib
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 import re
 import secrets
 import uuid
@@ -35,6 +40,8 @@ from backend.database import (
     set_user_active,
     save_audit_log,
     get_audit_logs,
+    create_password_reset_token,
+    consume_password_reset_token,
 )
 
 from backend.auth import (
@@ -81,6 +88,15 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 class PromptRequest(BaseModel):
@@ -181,6 +197,41 @@ def create_guest_session():
         )
 
 
+def send_password_reset_email(recipient_email, reset_token):
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    from_email = os.getenv("SMTP_FROM_EMAIL", smtp_username)
+    frontend_url = os.getenv(
+        "FRONTEND_URL",
+        "https://prompt-firewall-ten.vercel.app",
+    )
+
+    if not all([smtp_host, smtp_username, smtp_password, from_email]):
+        raise RuntimeError("SMTP configuration is incomplete.")
+
+    reset_link = (
+        f"{frontend_url.rstrip('/')}/?reset_token={reset_token}"
+    )
+
+    message = EmailMessage()
+    message["Subject"] = "Reset your PromptFirewall password"
+    message["From"] = from_email
+    message["To"] = recipient_email
+    message.set_content(
+        "A password reset was requested for your PromptFirewall account.\n\n"
+        f"Open this link to set a new password:\n{reset_link}\n\n"
+        "This link expires in 30 minutes and can only be used once.\n"
+        "If you did not request this, you can ignore this email."
+    )
+
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(smtp_username, smtp_password)
+        server.send_message(message)
+
+
 # ---------------------------------------------------------
 # REGISTRATION
 # Retained for existing account/admin workflows.
@@ -233,6 +284,96 @@ def register(request: RegisterRequest):
         "status": "success",
         "message": "Account created.",
         "user_id": user_id,
+    }
+
+
+# ---------------------------------------------------------
+# FORGOT PASSWORD API
+# ---------------------------------------------------------
+
+@app.post("/forgot-password")
+def forgot_password(request: ForgotPasswordRequest):
+    generic_response = {
+        "status": "success",
+        "message": "If an account exists for that email, a password reset link has been sent.",
+    }
+
+    user = get_user_by_email(email=str(request.email).strip().lower())
+
+    if not user or not user["is_active"]:
+        return generic_response
+
+    reset_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+
+    try:
+        create_password_reset_token(
+            user["id"],
+            token_hash,
+            expires_at,
+        )
+        send_password_reset_email(
+            user["email"],
+            reset_token,
+        )
+    except Exception:
+        print("PASSWORD RESET REQUEST ERROR: Email delivery or token creation failed.")
+
+    return generic_response
+
+
+# ---------------------------------------------------------
+# RESET PASSWORD API
+# ---------------------------------------------------------
+
+@app.post("/reset-password")
+def reset_password(request: ResetPasswordRequest):
+    if not re.search(r"[A-Z]", request.new_password):
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain an uppercase letter",
+        )
+
+    if not re.search(r"[a-z]", request.new_password):
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain a lowercase letter",
+        )
+
+    if not re.search(r"\d", request.new_password):
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain a number",
+        )
+
+    token_hash = hashlib.sha256(
+        request.token.encode("utf-8")
+    ).hexdigest()
+
+    password_hash = hash_password(request.new_password)
+
+    try:
+        consumed = consume_password_reset_token(
+            token_hash,
+            password_hash,
+        )
+    except Exception:
+        print("PASSWORD RESET ERROR: Database operation failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not reset password. Please try again.",
+        )
+
+    if not consumed:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or expired password reset link.",
+        )
+
+    return {
+        "status": "success",
+        "message": "Password reset successfully. Please sign in with your new password.",
     }
 
 
@@ -624,5 +765,6 @@ def admin_audit_logs(admin=Depends(require_admin)):
     return {
         "items": get_audit_logs(),
     }
+
 
 

@@ -650,3 +650,29 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .auth-card { padding: 25px 20px; }
   .auth-heading h1 { font-size: 25px; }
 }
+
+
+.auth-back-link {
+  display: block;
+  width: fit-content;
+  margin: 12px auto 0;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: #55b5ff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color .2s ease, opacity .2s ease;
+}
+
+.auth-back-link:hover {
+  color: #91d3ff;
+  text-decoration: underline;
+}
+
+.auth-back-link:focus-visible {
+  outline: 2px solid #3c9df1;
+  outline-offset: 3px;
+  border-radius: 4px;
+}

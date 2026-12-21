@@ -153,13 +153,20 @@ export default function App() {
   const [page, setPage] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [authMode, setAuthMode] = useState("login");
+  const [authMode, setAuthMode] = useState(() =>
+    new URLSearchParams(window.location.search).has("reset_token") ? "reset" : "login"
+  );
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
+  const [resetToken, setResetToken] = useState(() =>
+    new URLSearchParams(window.location.search).get("reset_token") || ""
+  );
+  const [resetPassword, setResetPassword] = useState("");
+  const [confirmResetPassword, setConfirmResetPassword] = useState("");
   const [error, setError] = useState("");
   const [stats, setStats] = useState({ total: 0, allowed: 0, reviewed: 0, blocked: 0 });
   const [history, setHistory] = useState([]);
@@ -270,6 +277,60 @@ export default function App() {
       setLoading(false);
     }
   };
+
+  const handleForgotPassword = async (event) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+
+    try {
+      const result = await api("/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email: authEmail.trim() })
+      });
+      setAuthMessage(result.message || "If an account exists for that email, a reset link has been sent.");
+    } catch (e) {
+      setAuthError(e.message || "Unable to process your request. Please try again.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (event) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+
+    if (resetPassword !== confirmResetPassword) {
+      setAuthError("Passwords do not match.");
+      setAuthBusy(false);
+      return;
+    }
+
+    try {
+      const result = await api("/reset-password", {
+        method: "POST",
+        body: JSON.stringify({
+          token: resetToken,
+          new_password: resetPassword
+        })
+      });
+
+      setAuthMessage(result.message || "Password reset successfully. Please sign in.");
+      setAuthMode("login");
+      setResetPassword("");
+      setConfirmResetPassword("");
+      setResetToken("");
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch (e) {
+      setAuthError(e.message || "Unable to reset password. The link may have expired.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
 
   useEffect(() => {
     const initialize = async () => {
@@ -455,45 +516,88 @@ export default function App() {
 
           <div className="auth-heading">
             <span className="auth-eyebrow"><span /> SECURE ACCESS PORTAL</span>
-            <h1>{authMode === "login" ? "Welcome back" : "Create your account"}</h1>
-            <p>{authMode === "login"
-              ? "Sign in to access your AI security workspace."
-              : "Create an account to protect and monitor your AI environment."}</p>
+            <h1>
+              {authMode === "login" ? "Welcome back" :
+                authMode === "register" ? "Create your account" :
+                  authMode === "forgot" ? "Forgot password?" : "Set new password"}
+            </h1>
+            <p>
+              {authMode === "login" ? "Sign in to access your AI security workspace." :
+                authMode === "register" ? "Create an account to protect and monitor your AI environment." :
+                  authMode === "forgot" ? "Enter your email and we'll send you a secure reset link." :
+                    "Choose a strong new password for your account."}
+            </p>
           </div>
 
-          <div className="auth-tabs">
-            <button type="button" className={authMode === "login" ? "active" : ""}
-              onClick={() => { setAuthMode("login"); setAuthError(""); setAuthMessage(""); }}>
-              Sign in
-            </button>
-            <button type="button" className={authMode === "register" ? "active" : ""}
-              onClick={() => { setAuthMode("register"); setAuthError(""); setAuthMessage(""); }}>
-              Create account
-            </button>
-          </div>
+          {authMode !== "forgot" && authMode !== "reset" && (
+            <div className="auth-tabs">
+              <button type="button" className={authMode === "login" ? "active" : ""}
+                onClick={() => { setAuthMode("login"); setAuthError(""); setAuthMessage(""); }}>
+                Sign in
+              </button>
+              <button type="button" className={authMode === "register" ? "active" : ""}
+                onClick={() => { setAuthMode("register"); setAuthError(""); setAuthMessage(""); }}>
+                Create account
+              </button>
+            </div>
+          )}
 
-          <form className="auth-form" onSubmit={handleAuthSubmit}>
-            {authMode === "register" && (
+          <form
+            className="auth-form"
+            onSubmit={
+              authMode === "forgot" ? handleForgotPassword :
+                authMode === "reset" ? handleResetPassword : handleAuthSubmit
+            }
+          >
+            {(authMode === "login" || authMode === "register" || authMode === "forgot") && (
+              <>
+                {authMode === "register" && (
+                  <label>
+                    <span>FULL NAME</span>
+                    <input value={authName} onChange={e => setAuthName(e.target.value)}
+                      placeholder="Enter your name" autoComplete="name" minLength={2} maxLength={80} required />
+                  </label>
+                )}
+
+                <label>
+                  <span>EMAIL ADDRESS</span>
+                  <input type="email" value={authEmail}
+                    onChange={e => setAuthEmail(e.target.value)}
+                    placeholder="you@example.com" autoComplete="email" required />
+                </label>
+              </>
+            )}
+
+            {(authMode === "login" || authMode === "register") && (
               <label>
-                <span>FULL NAME</span>
-                <input value={authName} onChange={e => setAuthName(e.target.value)}
-                  placeholder="Enter your name" autoComplete="name" minLength={2} maxLength={80} required />
+                <span>PASSWORD</span>
+                <input type="password" value={authPassword}
+                  onChange={e => setAuthPassword(e.target.value)}
+                  placeholder={authMode === "register" ? "At least 10 characters" : "Enter your password"}
+                  autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                  minLength={authMode === "register" ? 10 : 1} maxLength={128} required />
               </label>
             )}
-            <label>
-              <span>EMAIL ADDRESS</span>
-              <input type="email" value={authEmail}
-                onChange={e => setAuthEmail(e.target.value)}
-                placeholder="you@example.com" autoComplete="email" required />
-            </label>
-            <label>
-              <span>PASSWORD</span>
-              <input type="password" value={authPassword}
-                onChange={e => setAuthPassword(e.target.value)}
-                placeholder={authMode === "register" ? "At least 10 characters" : "Enter your password"}
-                autoComplete={authMode === "login" ? "current-password" : "new-password"}
-                minLength={authMode === "register" ? 10 : 1} maxLength={128} required />
-            </label>
+
+            {authMode === "reset" && (
+              <>
+                <label>
+                  <span>NEW PASSWORD</span>
+                  <input type="password" value={resetPassword}
+                    onChange={e => setResetPassword(e.target.value)}
+                    placeholder="At least 10 characters"
+                    autoComplete="new-password" minLength={10} maxLength={128} required />
+                </label>
+                <label>
+                  <span>CONFIRM NEW PASSWORD</span>
+                  <input type="password" value={confirmResetPassword}
+                    onChange={e => setConfirmResetPassword(e.target.value)}
+                    placeholder="Re-enter your new password"
+                    autoComplete="new-password" minLength={10} maxLength={128} required />
+                </label>
+                <p className="auth-hint">Use at least 10 characters, including uppercase, lowercase and a number.</p>
+              </>
+            )}
 
             {authMode === "register" && (
               <p className="auth-hint">Use at least 10 characters, including uppercase, lowercase and a number.</p>
@@ -504,14 +608,43 @@ export default function App() {
 
             <button className="auth-submit" type="submit" disabled={authBusy}>
               {authBusy ? <><RefreshCw size={17} className="spin" /> Please wait...</> :
-                <>{authMode === "login" ? "Sign in securely" : "Create account"} <ArrowUpRight size={17} /></>}
+                <>{authMode === "login" ? "Sign in securely" :
+                  authMode === "register" ? "Create account" :
+                    authMode === "forgot" ? "Send reset link" : "Reset password"}
+                  <ArrowUpRight size={17} /></>}
             </button>
           </form>
 
-          <div className="auth-separator"><span /> OR <span /></div>
-          <button className="auth-guest" type="button" onClick={startSession} disabled={authBusy}>
-            <Users size={17} /> Continue as Guest
-          </button>
+          {authMode === "login" && (
+            <button className="auth-back-link" type="button"
+              onClick={() => {
+                setAuthMode("forgot");
+                setAuthError("");
+                setAuthMessage("");
+              }}>
+              Forgot Password?
+            </button>
+          )}
+
+          {(authMode === "forgot" || authMode === "reset") && (
+            <button className="auth-back-link" type="button"
+              onClick={() => {
+                setAuthMode("login");
+                setAuthError("");
+                setAuthMessage("");
+              }}>
+              Back to Sign in
+            </button>
+          )}
+
+          {(authMode === "login" || authMode === "register") && (
+            <>
+              <div className="auth-separator"><span /> OR <span /></div>
+              <button className="auth-guest" type="button" onClick={startSession} disabled={authBusy}>
+                <Users size={17} /> Continue as Guest
+              </button>
+            </>
+          )}
           <p className="auth-footer"><LockKeyhole size={13} /> Protected access ? PromptFirewall AI Security</p>
         </motion.div>
         <div className="auth-version">PROMPTFIREWALL ? VERSION 3.2</div>

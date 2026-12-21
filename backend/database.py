@@ -107,6 +107,22 @@ def initialize_database():
             """)
 
             cur.execute("""
+                CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    expires_at TIMESTAMPTZ NOT NULL,
+                    used_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+            """)
+
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS password_reset_user_idx
+                ON password_reset_tokens(user_id);
+            """)
+
+            cur.execute("""
                 CREATE INDEX IF NOT EXISTS scan_history_user_idx
                 ON scan_history(user_id);
             """)
@@ -367,3 +383,51 @@ def get_audit_logs(limit=100):
             """, (limit,))
 
             return cur.fetchall()
+
+def create_password_reset_token(user_id, token_hash, expires_at):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                DELETE FROM password_reset_tokens
+                WHERE user_id = %s AND used_at IS NULL;
+            """, (user_id,))
+
+            cur.execute("""
+                INSERT INTO password_reset_tokens
+                    (user_id, token_hash, expires_at)
+                VALUES (%s, %s, %s);
+            """, (user_id, token_hash, expires_at))
+
+
+def consume_password_reset_token(token_hash, new_password_hash):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, user_id
+                FROM password_reset_tokens
+                WHERE token_hash = %s
+                  AND used_at IS NULL
+                  AND expires_at > NOW()
+                FOR UPDATE;
+            """, (token_hash,))
+
+            reset_record = cur.fetchone()
+            if not reset_record:
+                return False
+
+            cur.execute("""
+                UPDATE users
+                SET password_hash = %s
+                WHERE id = %s AND is_active = TRUE;
+            """, (new_password_hash, reset_record["user_id"]))
+
+            if cur.rowcount != 1:
+                return False
+
+            cur.execute("""
+                UPDATE password_reset_tokens
+                SET used_at = NOW()
+                WHERE id = %s AND used_at IS NULL;
+            """, (reset_record["id"],))
+
+            return cur.rowcount == 1
