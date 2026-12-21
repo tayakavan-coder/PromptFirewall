@@ -239,8 +239,9 @@ def set_user_active(user_id, active):
             cur.execute("""
                 UPDATE users
                 SET is_active = %s
-                WHERE id = %s;
-            """, (bool(active), user_id))
+                WHERE id = %s
+                  AND (%s = TRUE OR role != 'admin');
+            """, (bool(active), user_id, bool(active)))
 
             return cur.rowcount > 0
 

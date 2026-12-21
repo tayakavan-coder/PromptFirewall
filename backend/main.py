@@ -574,6 +574,12 @@ def update_user_status(
     admin=Depends(require_admin),
 ):
 
+    if user_id == admin["id"] and not active:
+        raise HTTPException(
+            status_code=403,
+            detail="Administrators cannot deactivate their own account.",
+        )
+
     updated = set_user_active(
         user_id,
         active,

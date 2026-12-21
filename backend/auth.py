@@ -9,12 +9,25 @@ from fastapi.security import OAuth2PasswordBearer
 
 from backend.database import get_user_by_email
 
-# For local development only.
-# Set a strong JWT_SECRET_KEY environment variable before deployment.
-SECRET_KEY = os.getenv(
-    "JWT_SECRET_KEY",
+# Production must always use a configured, strong JWT secret.
+DEFAULT_LOCAL_SECRET = (
     "LOCAL-DEV-ONLY-change-this-secret-key-before-deployment-2026"
 )
+
+IS_PRODUCTION = (
+    os.getenv("RENDER", "").lower() == "true"
+    or os.getenv("ENVIRONMENT", "").lower() == "production"
+)
+
+SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+
+if IS_PRODUCTION:
+    if not SECRET_KEY:
+        raise RuntimeError("JWT_SECRET_KEY must be configured in production.")
+    if len(SECRET_KEY) < 32:
+        raise RuntimeError("JWT_SECRET_KEY must be at least 32 characters.")
+else:
+    SECRET_KEY = SECRET_KEY or DEFAULT_LOCAL_SECRET
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
