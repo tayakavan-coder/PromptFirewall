@@ -25,6 +25,9 @@ from backend.database import (
     initialize_database,
     save_scan,
     get_user_by_email,
+    get_login_lock_seconds,
+    record_failed_login,
+    reset_login_attempts,
     create_user,
     get_scan_history,
     get_dashboard_stats,
@@ -239,20 +242,36 @@ def register(request: RegisterRequest):
 # The frontend dashboard does not need to show a login page.
 # ---------------------------------------------------------
 
-@app.post("/token", tags=["Authentication"])
-def swagger_login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
-):
-    user = get_user_by_email(email=form_data.username)
+def _authenticate_login(email, password, include_auth_header=False):
+    normalized_email = str(email).strip().lower()
+
+    lock_seconds = get_login_lock_seconds(normalized_email)
+
+    if lock_seconds > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Try again later.",
+            headers={"Retry-After": str(lock_seconds)},
+        )
+
+    user = get_user_by_email(email=normalized_email)
 
     if not user or not verify_password(
-        form_data.password,
+        password,
         user["password_hash"],
     ):
+        record_failed_login(normalized_email)
+
+        headers = (
+            {"WWW-Authenticate": "Bearer"}
+            if include_auth_header
+            else None
+        )
+
         raise HTTPException(
             status_code=401,
             detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers=headers,
         )
 
     if not user["is_active"]:
@@ -260,6 +279,20 @@ def swagger_login(
             status_code=403,
             detail="Account is disabled",
         )
+
+    reset_login_attempts(normalized_email)
+    return user
+
+
+@app.post("/token", tags=["Authentication"])
+def swagger_login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+):
+    user = _authenticate_login(
+        form_data.username,
+        form_data.password,
+        include_auth_header=True,
+    )
 
     access_token = create_access_token(
         user["id"],
@@ -274,21 +307,10 @@ def swagger_login(
 
 @app.post("/login")
 def login(request: LoginRequest):
-
-    user = get_user_by_email(email=request.email)
-
-    if (
-        not user
-        or not user["is_active"]
-        or not verify_password(
-            request.password,
-            user["password_hash"],
-        )
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Incorrect email or password",
-        )
+    user = _authenticate_login(
+        request.email,
+        request.password,
+    )
 
     token = create_access_token(
         user["id"],
@@ -307,7 +329,6 @@ def login(request: LoginRequest):
     }
 
 
-# ---------------------------------------------------------
 # CURRENT USER
 # ---------------------------------------------------------
 

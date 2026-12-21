@@ -1,4 +1,4 @@
-
+﻿
 import os
 import re
 from datetime import datetime, timezone
@@ -98,11 +98,88 @@ def initialize_database():
             """)
 
             cur.execute("""
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    email TEXT PRIMARY KEY,
+                    failed_attempts INTEGER NOT NULL DEFAULT 0,
+                    window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    locked_until TIMESTAMPTZ
+                );
+            """)
+
+            cur.execute("""
                 CREATE INDEX IF NOT EXISTS scan_history_user_idx
                 ON scan_history(user_id);
             """)
 
         conn.commit()
+
+
+def get_login_lock_seconds(email):
+    normalized_email = email.strip().lower()
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT GREATEST(
+                    0,
+                    CEIL(EXTRACT(EPOCH FROM (locked_until - NOW())))
+                ) AS seconds
+                FROM login_attempts
+                WHERE email = %s
+                  AND locked_until > NOW();
+            """, (normalized_email,))
+
+            result = cur.fetchone()
+            return int(result["seconds"]) if result and result["seconds"] else 0
+
+
+def record_failed_login(email):
+    normalized_email = email.strip().lower()
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO login_attempts (
+                    email,
+                    failed_attempts,
+                    window_started_at,
+                    locked_until
+                )
+                VALUES (%s, 1, NOW(), NULL)
+                ON CONFLICT (email)
+                DO UPDATE SET
+                    failed_attempts = CASE
+                        WHEN login_attempts.window_started_at
+                             <= NOW() - INTERVAL '15 minutes'
+                        THEN 1
+                        ELSE login_attempts.failed_attempts + 1
+                    END,
+                    window_started_at = CASE
+                        WHEN login_attempts.window_started_at
+                             <= NOW() - INTERVAL '15 minutes'
+                        THEN NOW()
+                        ELSE login_attempts.window_started_at
+                    END,
+                    locked_until = CASE
+                        WHEN login_attempts.window_started_at
+                             <= NOW() - INTERVAL '15 minutes'
+                        THEN NULL
+                        WHEN login_attempts.failed_attempts + 1 >= 5
+                        THEN NOW() + INTERVAL '15 minutes'
+                        ELSE login_attempts.locked_until
+                    END;
+            """, (normalized_email,))
+
+
+def reset_login_attempts(email):
+    normalized_email = email.strip().lower()
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM login_attempts WHERE email = %s",
+                (normalized_email,)
+            )
 
 
 def create_user(name, email, password_hash, role="user"):
@@ -190,7 +267,7 @@ def save_scan(
                 VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id;
             """, (
-                masked_prompt,
+                mask_sensitive_data(masked_prompt),
                 float(risk_score),
                 decision,
                 threat_types,
